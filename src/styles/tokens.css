@@ -1,0 +1,27 @@
+:root {
+  /* Editorial Light Surface Tokens */
+  --bg-ivory: #f4f0e8;
+  --bg-ivory-soft: #ebe5d8;
+  --bg-paper: #faf7f2;
+  --border-warm: #dad3c5;
+  --border-warm-strong: #c2b9a7;
+
+  /* Darkroom / Studio Surface Tokens */
+  --bg-darkroom: #171715;
+  --bg-darkroom-elevated: #1f1e1b;
+  --bg-darkroom-panel: #252420;
+  --border-darkroom: rgba(244, 240, 232, 0.13);
+
+  /* Ink & Text Tokens */
+  --text-charcoal: #242320;
+  --text-muted: #77746e;
+  --text-ivory: #f4f0e8;
+  --text-ivory-muted: #a8a399;
+
+  /* Restrained Accents */
+  --accent-burnt: #b85a28;
+  --accent-burnt-hover: #9f4b1e;
+  --accent-burnt-soft: rgba(184, 90, 40, 0.1);
+  --accent-olive: #4b5642;
+  --accent-olive-soft: rgba(75, 86, 66, 0.12);
+}

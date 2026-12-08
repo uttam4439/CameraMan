@@ -1,4 +1,11 @@
-export type SensorId = 'full-frame' | 'aps-c' | 'mft';
+export type SensorId =
+  | 'webcam'
+  | 'smartphone'
+  | 'mft'
+  | 'aps-c'
+  | 'full-frame'
+  | 'medium-6x6'
+  | 'medium-6x7';
 
 export interface SensorSpec {
   id: SensorId;
@@ -11,15 +18,81 @@ export interface SensorSpec {
   description: string;
 }
 
-export type SceneId = 'studio-portrait' | 'autumn-avenue' | 'alpine-overlook';
+export type SubjectType = 'portrait' | 'macro-flower' | 'forest' | 'studio-camera';
+
+export type LightingPresetId =
+  | 'golden-hour'
+  | 'daylight'
+  | 'overcast'
+  | 'blue-hour'
+  | 'studio-tungsten'
+  | 'night';
+
+export type CameraMode = 'photo' | 'video';
+export type VideoStandard = 'pal' | 'ntsc';
+export type PictureProfile = 'standard' | 'log' | 'cinema';
+export type WhiteBalanceMode = 'auto' | 'daylight' | 'cloudy' | 'tungsten';
+export type NdFilterId = 'none' | 'nd2' | 'nd4' | 'nd8' | 'nd16' | 'nd64' | 'nd1000';
+
+export interface ExposureSettings {
+  lightingPreset: LightingPresetId;
+  lightIntensityEv: number;
+  lightColorK: number;
+  cameraMode: CameraMode;
+  videoStandard: VideoStandard;
+  frameRate: number;
+  shutterDenominator: number;
+  isoMode: 'auto' | 'manual';
+  manualIso: number;
+  pictureProfile: PictureProfile;
+  whiteBalance: WhiteBalanceMode;
+  ndFilter: NdFilterId;
+  cplFilter: boolean;
+  uvFilter: boolean;
+}
 
 export interface CameraSettings {
-  aperture: number;         // f-number, e.g. 1.4 to 22
-  focalLengthMm: number;    // 18 to 200
-  subjectDistanceM: number; // 0.5 to 20
-  focusDistanceM: number;   // 0.5 to Infinity (represented as finite meters or Infinity)
+  aperture: number;
+  focalLengthMm: number;
+  subjectDistanceM: number;
+  focusDistanceM: number;
   sensorId: SensorId;
-  sceneId: SceneId;
+  subjectType: SubjectType;
+  cameraPresetId: string;
+  lensPresetId: string;
+  exposure: ExposureSettings;
+}
+
+export interface CameraBodyPreset {
+  id: string;
+  name: string;
+  sensorId: SensorId;
+}
+
+export interface LensPreset {
+  id: string;
+  name: string;
+  focalLengthMm: number;
+  minAperture: number;
+}
+
+export interface QuickCameraPreset {
+  id: string;
+  label: string;
+  sensorId: SensorId;
+  focalLengthMm: number;
+  aperture: number;
+  subjectDistanceM: number;
+}
+
+export interface SubjectDefinition {
+  id: SubjectType;
+  label: string;
+  caption: string;
+  defaultDistanceM: number;
+  focalAnchorX: number;
+  focalAnchorY: number;
+  focalRadius: number;
 }
 
 export interface DepthOfFieldResult {
@@ -29,8 +102,8 @@ export interface DepthOfFieldResult {
   isFarLimitInfinity: boolean;
   hyperfocalDistanceM: number;
   nearFocusDistanceM: number;
-  farFocusDistanceM: number; // Infinity when far limit >= infinity
-  totalDepthOfFieldM: number; // Infinity when far limit is Infinity
+  farFocusDistanceM: number;
+  totalDepthOfFieldM: number;
   inFrontOfSubjectM: number;
   behindSubjectM: number;
   frontSharePercent: number;
@@ -40,9 +113,9 @@ export interface DepthOfFieldResult {
   verticalFovDeg: number;
   magnificationRatio: number;
   isSubjectInFocus: boolean;
-  subjectBlurRatio: number; // 0 when sharp within CoC, >0 when outside DoF
-  foregroundBlurMm: number; // Circle of confusion at foreground plane (relative)
-  backgroundBlurMm: number; // Circle of confusion at background plane (relative)
+  subjectBlurRatio: number;
+  foregroundBlurMm: number;
+  backgroundBlurMm: number;
 }
 
 export interface OpticalBlurProfile {
@@ -61,15 +134,22 @@ export interface ExposureSummary {
   lightGatheringLabel: string;
   diffractionWarning: boolean;
   shutterHint: string;
+  sceneEv100: number;
+  filterLossStops: number;
+  effectiveIso: number;
+  exposureDeltaEv: number;
+  isoLimitWarning: string | null;
+  idealVideoShutterDenom: number;
+  follows180Rule: boolean;
 }
 
-export interface MissionCriterion {
+export interface ExperimentCriterion {
   id: string;
   label: string;
   check: (settings: CameraSettings, result: DepthOfFieldResult) => boolean;
 }
 
-export interface MissionDefinition {
+export interface ExperimentDefinition {
   id: string;
   number: string;
   title: string;
@@ -77,21 +157,19 @@ export interface MissionDefinition {
   objective: string;
   hint: string;
   explanation: string;
-  scienceTakeaway: string;
   initialSettings: CameraSettings;
   targetSummary: string;
-  criteria: MissionCriterion[];
+  criteria: ExperimentCriterion[];
 }
 
-export interface LessonDefinition {
+export interface ScienceTopic {
   id: string;
-  slug: string;
   number: string;
   question: string;
   summary: string;
-  keyFormula?: string;
-  visualType: 'aperture' | 'dof' | 'focal-length' | 'hyperfocal' | 'distance';
-  takeaways: string[];
+  formula: string;
+  example: string;
+  visualType: 'aperture' | 'dof' | 'focal-length' | 'coc' | 'hyperfocal';
 }
 
 export interface ExperimentSnapshot {
@@ -103,10 +181,7 @@ export interface ExperimentSnapshot {
 }
 
 export interface LearningProgress {
-  completedMissions: string[];
-  conceptsDiscovered: string[];
-  experimentsPerformed: number;
-  lastVisitedRoute: AppRoute;
+  completedExperiments: string[];
+  conceptsExplored: string[];
+  experimentsRun: number;
 }
-
-export type AppRoute = 'home' | 'simulator' | 'missions' | 'learn' | 'about';

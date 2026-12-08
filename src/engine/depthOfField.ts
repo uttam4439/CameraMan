@@ -1,11 +1,11 @@
-import { SENSORS } from '../data/sensors';
+import { SENSORS } from '../data/cameraPresets';
 import type {
   CameraSettings,
   DepthOfFieldResult,
-  OpticalBlurProfile,
   SensorSpec,
 } from '../types/photography';
-import { metersToMillimeters, millimetersToMeters } from './unitConversion';
+import { calculateBlurCircleMm, calculateFovDegrees } from './optics';
+import { metersToMillimeters, millimetersToMeters } from './units';
 
 export interface DepthOfFieldInput {
   focalLengthMm: number;
@@ -44,59 +44,12 @@ function invalidResult(reason: string): DepthOfFieldResult {
 }
 
 /**
- * Calculates circle of confusion diameter (in mm on the sensor) for an object plane
- * at distance zMm when the lens is focused at focusDistanceMm.
- */
-export function calculateBlurCircleMm(
-  focalLengthMm: number,
-  aperture: number,
-  focusDistanceMm: number,
-  objectDistanceMm: number
-): number {
-  if (
-    !Number.isFinite(focalLengthMm) ||
-    !Number.isFinite(aperture) ||
-    focalLengthMm <= 0 ||
-    aperture <= 0 ||
-    objectDistanceMm <= 0
-  ) {
-    return 0;
-  }
-
-  if (focusDistanceMm === Infinity) {
-    if (objectDistanceMm === Infinity) {
-      return 0;
-    }
-    return (focalLengthMm * focalLengthMm) / (aperture * objectDistanceMm);
-  }
-
-  if (focusDistanceMm <= focalLengthMm) {
-    return 0;
-  }
-
-  if (objectDistanceMm === Infinity) {
-    return (focalLengthMm * focalLengthMm) / (aperture * (focusDistanceMm - focalLengthMm));
-  }
-
-  const numerator =
-    Math.abs(objectDistanceMm - focusDistanceMm) *
-    focalLengthMm *
-    focalLengthMm;
-  const denominator =
-    objectDistanceMm * aperture * (focusDistanceMm - focalLengthMm);
-
-  return denominator > 0 ? numerator / denominator : 0;
-}
-
-/**
- * Core, React-independent depth-of-field calculation engine.
+ * Pure, React-independent depth-of-field engine.
  *
- * Implements:
+ * Implements thin-lens equations in millimeters:
  *   H  = f^2 / (N * CoC) + f
  *   Dn = (H * s) / (H + s - f)
  *   Df = (H * s) / (H - s + f)
- *
- * All internal linear calculations use millimeters (mm).
  */
 export function calculateDepthOfField(input: DepthOfFieldInput): DepthOfFieldResult {
   const {
@@ -123,17 +76,13 @@ export function calculateDepthOfField(input: DepthOfFieldInput): DepthOfFieldRes
     return invalidResult('Focus distance must be greater than zero.');
   }
   if (s !== Infinity && s <= f) {
-    return invalidResult(
-      'Focus distance must be greater than the focal length.'
-    );
+    return invalidResult('Focus distance must be greater than the focal length.');
   }
   if (Number.isNaN(subjectDistanceMm) || subjectDistanceMm <= 0) {
     return invalidResult('Subject distance must be greater than zero.');
   }
 
-  // Hyperfocal distance in mm: H = f^2 / (N * CoC) + f
   const hyperfocalMm = (f * f) / (N * coc) + f;
-
   const isFocusAtInfinity = s === Infinity;
 
   let nearMm: number;
@@ -164,26 +113,19 @@ export function calculateDepthOfField(input: DepthOfFieldInput): DepthOfFieldRes
     backSharePercent = Math.round((behindMm / totalDofMm) * 1000) / 10;
   }
 
-  const horizontalFovDeg =
-    2 * Math.atan(sensorWidthMm / (2 * f)) * (180 / Math.PI);
-  const verticalFovDeg =
-    2 * Math.atan(sensorHeightMm / (2 * f)) * (180 / Math.PI);
+  const horizontalFovDeg = calculateFovDegrees(sensorWidthMm, f);
+  const verticalFovDeg = calculateFovDegrees(sensorHeightMm, f);
   const equivalentFocalLengthMm = Math.round(f * cropFactor * 10) / 10;
 
-  const magnificationRatio =
-    s === Infinity ? 0 : f / Math.max(1, s - f);
-
+  const magnificationRatio = s === Infinity ? 0 : f / Math.max(1, s - f);
   const subjectBlurMm = calculateBlurCircleMm(f, N, s, subjectDistanceMm);
   const subjectBlurRatio = subjectBlurMm / coc;
 
-  // Subject is acceptably sharp if its distance falls within [Dn, Df]
-  // (or equivalently its blur circle is <= CoC when near focus plane).
   const isSubjectInFocus =
     Number.isFinite(subjectDistanceMm) &&
     subjectDistanceMm >= nearMm &&
     (isFarLimitInfinity || subjectDistanceMm <= farMm);
 
-  // Sample planes for foreground (45% of subject distance) and background (45m)
   const foregroundPlaneMm = Math.max(f + 50, subjectDistanceMm * 0.45);
   const backgroundPlaneMm = Math.max(subjectDistanceMm * 3.2, 45000);
 
@@ -227,69 +169,4 @@ export function calculateDepthOfFieldFromSettings(
     sensorHeightMm: sensor.heightMm,
     cropFactor: sensor.cropFactor,
   });
-}
-
-/**
- * Converts physical CoC values across scene depth planes into smooth, perceptually
- * calibrated blur radii (in CSS/canvas pixels) for illustrative real-time rendering.
- */
-export function deriveOpticalBlurProfile(
-  settings: CameraSettings,
-  result: DepthOfFieldResult
-): OpticalBlurProfile {
-  const sensor = SENSORS[settings.sensorId];
-  const f = settings.focalLengthMm;
-  const N = settings.aperture;
-  const sMm = metersToMillimeters(settings.focusDistanceM);
-  const subjMm = metersToMillimeters(settings.subjectDistanceM);
-
-  const fgPlaneMm = Math.max(f + 80, subjMm * 0.42);
-  const midPlaneMm = subjMm * 1.9 + 2500;
-  const bgPlaneMm = subjMm * 4.5 + 28000;
-
-  const fgCoc = calculateBlurCircleMm(f, N, sMm, fgPlaneMm);
-  const subjCoc = calculateBlurCircleMm(f, N, sMm, subjMm);
-  const midCoc = calculateBlurCircleMm(f, N, sMm, midPlaneMm);
-  const bgCoc = calculateBlurCircleMm(f, N, sMm, bgPlaneMm);
-
-  // Map CoC ratio relative to sensor CoC into perceptual blur pixels.
-  // Within the CoC threshold (ratio <= 1), blur remains crisp (0 to 0.35 px).
-  const cocToPx = (blurMm: number, maxPx: number): number => {
-    const ratio = blurMm / sensor.circleOfConfusionMm;
-    if (ratio <= 1.0) {
-      return Math.max(0, (ratio - 0.5) * 0.4);
-    }
-    const excess = ratio - 1.0;
-    return Math.min(maxPx, Math.pow(excess, 0.72) * 2.1);
-  };
-
-  const foregroundBlurPx = cocToPx(fgCoc, 22);
-  const subjectBlurPx = cocToPx(subjCoc, 18);
-  const midgroundBlurPx = cocToPx(midCoc, 24);
-  const backgroundBlurPx = cocToPx(bgCoc, 34);
-  const bokehDiameterPx = Math.max(4, Math.min(44, 4 + backgroundBlurPx * 1.25));
-
-  let focusZoneLabel = 'Subject Sharp';
-  if (!result.isValid) {
-    focusZoneLabel = 'Invalid Optics';
-  } else if (!result.isSubjectInFocus) {
-    focusZoneLabel =
-      settings.focusDistanceM < settings.subjectDistanceM
-        ? 'Front-Focused (Subject Soft)'
-        : 'Back-Focused (Subject Soft)';
-  } else if (result.isFarLimitInfinity) {
-    focusZoneLabel = 'Deep Focus (Hyperfocal / ∞)';
-  } else if (result.totalDepthOfFieldM < 0.35) {
-    focusZoneLabel = 'Razor-Thin Focus Slice';
-  }
-
-  return {
-    foregroundBlurPx,
-    subjectBlurPx,
-    midgroundBlurPx,
-    backgroundBlurPx,
-    bokehDiameterPx,
-    isSubjectSharp: result.isSubjectInFocus,
-    focusZoneLabel,
-  };
 }

@@ -1,128 +1,164 @@
-import { useCallback, useEffect, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
-import type { AppRoute, CameraSettings } from './types/photography';
-import { useLearningProgress } from './hooks/useLearningProgress';
-import { Navbar } from './components/navigation/Navbar';
-import { Footer } from './components/navigation/Footer';
-import { Home } from './pages/Home';
-import { Simulator } from './pages/Simulator';
-import { Missions } from './pages/Missions';
-import { Learn } from './pages/Learn';
-import { About } from './pages/About';
-
-const DEFAULT_SIMULATOR_SETTINGS: CameraSettings = {
-  aperture: 2.0,
-  focalLengthMm: 50,
-  subjectDistanceM: 2.5,
-  focusDistanceM: 2.5,
-  sensorId: 'full-frame',
-  sceneId: 'studio-portrait',
-};
-
-const VALID_ROUTES: AppRoute[] = ['home', 'simulator', 'missions', 'learn', 'about'];
-
-function getRouteFromHash(): AppRoute {
-  const raw = window.location.hash.replace(/^#\/?/, '').toLowerCase() as AppRoute;
-  return VALID_ROUTES.includes(raw) ? raw : 'home';
-}
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Navbar } from './components/Navigation/Navbar';
+import { HeroSection } from './components/Hero/HeroSection';
+import { CameraSimulator } from './components/CameraSimulator/CameraSimulator';
+import { ScienceSection } from './components/ScienceSection/ScienceSection';
+import { ExperimentCards } from './components/ExperimentCards/ExperimentCards';
+import { CompareSettings } from './components/Comparison/CompareSettings';
+import { Footer } from './components/Footer/Footer';
+import {
+  INITIAL_STUDIO_SETTINGS,
+  useStudioStorage,
+} from './hooks/useStudioStorage';
+import { calculateDepthOfFieldFromSettings } from './engine/depthOfField';
+import type { CameraSettings, ExposureSettings } from './types/photography';
 
 export function App() {
-  const [route, setRoute] = useState<AppRoute>(() => getRouteFromHash());
-  const [simulatorSettings, setSimulatorSettings] = useState<CameraSettings>(
-    DEFAULT_SIMULATOR_SETTINGS
-  );
-
   const {
+    settings,
+    setSettings,
     progress,
     comparison,
-    markMissionCompleted,
-    markConceptDiscovered,
-    recordExperiment,
-    setLastRoute,
+    recordRun,
+    markExperimentCompleted,
+    markConceptExplored,
     saveComparisonSlot,
     resetComparison,
     resetProgress,
-  } = useLearningProgress();
+  } = useStudioStorage();
 
-  const navigate = useCallback(
-    (next: AppRoute) => {
-      setRoute(next);
-      setLastRoute(next);
-      window.location.hash = next === 'home' ? '' : `#/${next}`;
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    },
-    [setLastRoute]
+  const [activeSection, setActiveSection] = useState('discover');
+  const [syncFocusToSubject, setSyncFocusToSubject] = useState(
+    settings.focusDistanceM === settings.subjectDistanceM
+  );
+  const [unit, setUnit] = useState<'m' | 'ft'>('m');
+
+  const currentResult = useMemo(
+    () => calculateDepthOfFieldFromSettings(settings),
+    [settings]
   );
 
+  const jumpTo = useCallback((sectionId: string) => {
+    setActiveSection(sectionId);
+    const el = document.getElementById(sectionId);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, []);
+
   useEffect(() => {
-    const onHashChange = () => {
-      const next = getRouteFromHash();
-      setRoute(next);
-      setLastRoute(next);
-    };
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
-  }, [setLastRoute]);
+    const ids = ['discover', 'studio', 'science', 'experiments', 'compare', 'about'];
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            setActiveSection(entry.target.id);
+          }
+        }
+      },
+      { rootMargin: '-35% 0px -55% 0px' }
+    );
+
+    ids.forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) observer.observe(el);
+    });
+
+    return () => observer.disconnect();
+  }, []);
+
+  const handlePatch = (patch: Partial<CameraSettings>) => {
+    setSettings((prev) => ({ ...prev, ...patch }));
+    recordRun();
+  };
+
+  const handleExposurePatch = (patch: Partial<ExposureSettings>) => {
+    setSettings((prev) => ({
+      ...prev,
+      exposure: { ...prev.exposure, ...patch },
+    }));
+    recordRun();
+  };
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#0c0c0e] text-[#f6f3ec]">
-      <Navbar currentRoute={route} onNavigate={navigate} progress={progress} />
+    <div className="min-h-screen bg-[#f4f0e8] text-[#242320]">
+      <Navbar activeSection={activeSection} onJumpTo={jumpTo} />
 
-      <main id="main-content" className="flex-1">
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={route}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
-          >
-            {route === 'home' && (
-              <Home onNavigate={navigate} progress={progress} />
-            )}
+      <main id="main-content">
+        <HeroSection
+          onExploreCamera={() => jumpTo('studio')}
+          onUnderstandScience={() => jumpTo('science')}
+        />
 
-            {route === 'simulator' && (
-              <Simulator
-                settings={simulatorSettings}
-                onUpdateSettings={setSimulatorSettings}
-                onResetSettings={() => setSimulatorSettings(DEFAULT_SIMULATOR_SETTINGS)}
-                comparison={comparison}
-                onSaveComparisonSlot={saveComparisonSlot}
-                onResetComparison={resetComparison}
-                onRecordExperiment={recordExperiment}
-              />
-            )}
+        <CameraSimulator
+          settings={settings}
+          syncFocusToSubject={syncFocusToSubject}
+          unit={unit}
+          onToggleUnit={() => setUnit((u) => (u === 'm' ? 'ft' : 'm'))}
+          onToggleSyncFocus={() => {
+            const next = !syncFocusToSubject;
+            setSyncFocusToSubject(next);
+            if (next) {
+              setSettings((prev) => ({
+                ...prev,
+                focusDistanceM: prev.subjectDistanceM,
+              }));
+            }
+          }}
+          onChange={handlePatch}
+          onChangeExposure={handleExposurePatch}
+          onApplyPreset={(next) => {
+            setSyncFocusToSubject(next.focusDistanceM === next.subjectDistanceM);
+            setSettings(next);
+            recordRun();
+          }}
+          onReset={() => {
+            setSyncFocusToSubject(true);
+            setSettings(INITIAL_STUDIO_SETTINGS);
+          }}
+        />
 
-            {route === 'missions' && (
-              <Missions
-                progress={progress}
-                onMissionCompleted={markMissionCompleted}
-              />
-            )}
+        <ScienceSection
+          onConceptExplored={markConceptExplored}
+          exploredConcepts={progress.conceptsExplored}
+        />
 
-            {route === 'learn' && (
-              <Learn
-                progress={progress}
-                onDiscoverConcept={markConceptDiscovered}
-                onTryInSimulator={(preset) =>
-                  setSimulatorSettings((prev) => ({ ...prev, ...preset }))
-                }
-                onNavigate={navigate}
-              />
-            )}
+        <ExperimentCards
+          completedExperiments={progress.completedExperiments}
+          onCompleteExperiment={markExperimentCompleted}
+          onOpenInStudio={(expSettings) => {
+            setSyncFocusToSubject(
+              expSettings.focusDistanceM === expSettings.subjectDistanceM
+            );
+            setSettings(expSettings);
+            jumpTo('studio');
+          }}
+        />
 
-            {route === 'about' && (
-              <About
-                progress={progress}
-                onResetProgress={resetProgress}
-                onNavigate={navigate}
-              />
-            )}
-          </motion.div>
-        </AnimatePresence>
+        <CompareSettings
+          currentSettings={settings}
+          currentResult={currentResult}
+          slotA={comparison.slotA}
+          slotB={comparison.slotB}
+          unit={unit}
+          onSaveSlot={saveComparisonSlot}
+          onLoadSettings={(loaded) => {
+            setSyncFocusToSubject(
+              loaded.focusDistanceM === loaded.subjectDistanceM
+            );
+            setSettings(loaded);
+            jumpTo('studio');
+          }}
+          onReset={resetComparison}
+        />
       </main>
 
-      <Footer onNavigate={navigate} />
+      <Footer
+        progress={progress}
+        onBeginExperiment={() => jumpTo('experiments')}
+        onResetProgress={resetProgress}
+        onJumpTo={jumpTo}
+      />
     </div>
   );
 }
